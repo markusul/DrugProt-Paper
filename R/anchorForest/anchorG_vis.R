@@ -130,6 +130,11 @@ A_Results <- c(A_Results, paste0("Relative improvement of the standard Random Fo
                                  paste(env_names, round(gain_rf, 3), sep = ": ", collapse = ", ")))
 A_Results <- c(A_Results, paste0("Range of this improvement: ", round(min(gain_rf), 3), " to ", round(max(gain_rf), 3)))
 
+# relative change of the OOE MSE per environment between the standard Random Forest and the optimal gamma
+chg_env <- unlist(dfPerf[dfPerf$gamma == gamma_opt, env_names]) / unlist(dfPerf[dfPerf$gamma == 1, env_names]) - 1
+A_Results <- c(A_Results, paste0("Relative change of the OOE MSE from gamma = 1 to the optimal gamma per environment: ",
+                                 paste(env_names, round(chg_env, 3), sep = ": ", collapse = ", ")))
+
 # spread of the worst-case OOE MSE over gamma >= 1
 A_Results <- c(A_Results, paste0("Worst-case OOE MSE over gamma >= 1: ",
                                  round(min(worst_raw), 3), " to ", round(max(worst_raw), 3), ", smoothed: ",
@@ -168,38 +173,18 @@ plot(path, plotly = TRUE, imp_s)
 plotOOB(path)
 
 
-# selected proteins at cp > 0.5
-cp <- which(path$cp == min(path$cp[path$cp > 0.5]))
-path_s <- which(path$varImp_path[cp, ] > 0)
+# largest cp of any split, the root node is capped at 1 in path$cp
+# from cp_max on every tree is a stump and all importances are zero
+cp_max <- max(path$cp[path$cp < 1])
+cp_max
+A_Results <- c(A_Results, paste0("Largest cp of a split on the regularization path: ", cp_max))
+
+# cp with the smallest out-of-bag error, the dashed line in the regularization path
+A_Results <- c(A_Results, paste0("cp with the smallest out-of-bag error: ", path$cp_min))
 
 # stability selection
 load("results/anchor_opt/stability_selection.RData")
 plot(stab, sqrt_scale = T)
-
-# selected proteins at cp > 0.5
-cp <- which(stab$cp == min(stab$cp[stab$cp > 0.5]))
-stab_s <- which(stab$varImp_path[cp, ] > 0)
-
-# check overlaps
-all(stab_s == path_s)
-# stability selection results in the same proteins as regularization path
-
-# overlap with important proteins
-sum(stab_s %in% imp_s)
-
-sort(var_importance[path_s])
-
-##check timepoints of regularized selection
-#number of important proteins
-length(path_s)
-A_Results <- c(A_Results, paste0("Number of selected proteins (regularization path, cp > 0.5): ", 
-                                  length(path_s)))
-
-# get the last elemetns after splitting by '_'
-times <- table(sapply(strsplit(names(path_s), '_'), function(x) x[length(x)]))
-times
-A_Results <- c(A_Results, paste0("Timepoints of selected proteins (regularization path, cp > 0.5): ", 
-                                  paste(names(times), times, sep = ": ", collapse = ", ")))
 
 # map to short names
 load('data/order.RData')
@@ -213,38 +198,60 @@ imp_to_shortnames <- function(imp){
 }
 
 imp_s <- imp_to_shortnames(imp_s)
-path_s <- imp_to_shortnames(path_s)
-stab_s <- imp_to_shortnames(stab_s)
 
-# number of unique proteins selected
-unique(path_s)
-A_Results <- c(A_Results, paste0("Number of unique selected proteins (regularization path, cp > 0.5): ", 
-                                  length(unique(path_s))))
-A_Results <- c(A_Results, paste0("Selected proteins (regularization path, cp > 0.5): ", 
-                                  paste(unique(path_s), collapse = ", ")))
-
-# most important proteins
-most_imp <- sort(var_importance[var_importance > 2], decreasing = T)
+# most important proteins, the proteins with a variable importance above imp_min
+imp_min <- 0.1
+most_imp <- sort(var_importance[var_importance > imp_min], decreasing = T)
+nSel <- length(most_imp)
 # timepoints of most important proteins
 times_imp <- sapply(strsplit(names(most_imp), '_'), function(x) x[length(x)])
 most_imp <- imp_to_shortnames(most_imp)
 most_imp_h <- paste(most_imp, paste0(times_imp, 'h'))
 
 # regularization path with the selected proteins labeled
-sel <- make.names(names(sort(var_importance[var_importance > 2], decreasing = T)))  # same order as most_imp_h
+sel <- make.names(names(sort(var_importance[var_importance > imp_min], decreasing = T)))  # same order as most_imp_h
 stopifnot(all(sel %in% gg_path$data$covariate))
-sel_col <- setNames(c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948")[seq_along(sel)], sel)
+# the cp axis of the path ends where all importances are zero, the label offsets scale with it
+cp_end <- max(gg_path$data$cp)
+# one line colour per selected protein
+sel_pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948",
+             "#00a0c6", "#8c564b", "#8f8f00", "#c23fc2")
+stopifnot(length(sel) <= length(sel_pal))
+sel_col <- setNames(sel_pal[seq_along(sel)], sel)
 path_sel <- gg_path$data[gg_path$data$covariate %in% sel, ]
 path_lab <- path_sel[path_sel$cp == min(path_sel$cp), ]
 path_lab$label <- most_imp_h[match(path_lab$covariate, sel)]
+path_lab <- path_lab[order(path_lab$importance, decreasing = TRUE), ]
 
+# label positions on the square-root scale of the axis, in the order of the importances and at least lab_gap apart
+# among all such positions they are the closest to the curves (isotonic regression)
+# with a common order on both sides, no leader crosses another leader or a label
+lab_gap <- 0.062 * sqrt(max(path_lab$importance))
+lab_k <- seq_len(nrow(path_lab)) - 1
+lab_pos <- -isoreg(-(sqrt(path_lab$importance) + lab_gap * lab_k))$yf - lab_gap * lab_k
+lab_pos <- lab_pos + max(0, lab_gap / 2 - min(lab_pos))
+path_lab$y_lab <- lab_pos^2
+path_lab$x_lab <- -0.1 * cp_end
+path_lab$x_seg <- -0.085 * cp_end
+
+# importance of the selected proteins at the cp with the smallest out-of-bag error, relative to no pruning
+idx_sel <- match(sel, make.names(colnames(path$varImp_path)))
+stopifnot(!anyNA(idx_sel))
+rel_cpmin <- path$varImp_path[which(path$cp == path$cp_min)[1], idx_sel] / path$varImp_path[which(path$cp == 0)[1], idx_sel]
+A_Results <- c(A_Results, paste0("Importance of the most important proteins at this cp relative to no pruning: ",
+                                 round(min(rel_cpmin), 3), " to ", round(max(rel_cpmin), 3)))
+
+# the room for the labels on the left grows with the longest label, and the cp axis has breaks only from 0 on
+cp_breaks <- function(lim) { b <- scales::extended_breaks()(c(0, lim[2])); b[b >= 0] }
 gg_path_lab <- gg_path + theme_fig +
   geom_line(data = path_sel, linewidth = 0.8) +
-  ggrepel::geom_text_repel(data = path_lab, aes(label = label), color = "black", size = 8 / .pt, family = fig_family,
-                           direction = "y", hjust = 1, nudge_x = -0.03, xlim = c(NA, -0.02),
-                           segment.size = 0.3, min.segment.length = 0, box.padding = 0.15, seed = 1) +
+  geom_segment(data = path_lab, aes(x = x_seg, y = y_lab, xend = 0, yend = importance), inherit.aes = FALSE,
+               color = "black", linewidth = 0.3) +
+  geom_text(data = path_lab, aes(x = x_lab, y = y_lab, label = label), inherit.aes = FALSE,
+            color = "black", size = 8 / .pt, family = fig_family, hjust = 1) +
   scale_color_manual(values = sel_col, na.value = "grey85") +
-  scale_x_continuous(breaks = seq(0, 1, 0.25), expand = expansion(mult = c(0.18, 0.02))) +
+  scale_x_continuous(breaks = cp_breaks, minor_breaks = function(lim) { b <- cp_breaks(lim); (head(b, -1) + tail(b, -1)) / 2 },
+                     expand = expansion(mult = c(0.09 + 0.0165 * max(nchar(path_lab$label)), 0.02))) +
   labs(x = "cp", y = "Variable importance") +
   theme(legend.position = "none")
 gg_path_lab
@@ -254,7 +261,9 @@ save_fig(gg_path_lab, 8, width = 6, height = 3)
 
 times_imp <- table(times_imp)
 
-A_Results <- c(A_Results, paste0("Timepoints of most important proteins: ", 
+A_Results <- c(A_Results, paste0("Threshold for the variable importance of the most important proteins: ", imp_min))
+A_Results <- c(A_Results, paste0("Number of most important proteins: ", nSel))
+A_Results <- c(A_Results, paste0("Timepoints of most important proteins: ",
                                   paste(names(times_imp), times_imp, sep = ": ", collapse = ", ")))
 
 A_Results <- c(A_Results, paste0("Most important proteins: ", 
@@ -266,14 +275,14 @@ writeLines(most_imp_h, fileConn2)
 close(fileConn2)
 
 # save selected proteins
-save(most_imp, imp_s, path_s, stab_s, file = "results/anchor_opt/proteinSelection.RData")
+save(most_imp, imp_s, file = "results/anchor_opt/proteinSelection.RData")
 
-# largest variable importances, to support the gap between the eighth and ninth predictor
-imp_sorted <- sort(var_importance, decreasing = TRUE)[1:10]
+# fifteen largest variable importances, for the text on the selection and on the threshold
+imp_sorted <- sort(var_importance, decreasing = TRUE)[1:15]
 imp_time <- sapply(strsplit(names(imp_sorted), '_'), function(x) x[length(x)])
-A_Results <- c(A_Results, paste0("Ten largest variable importances: ",
+A_Results <- c(A_Results, paste0("Fifteen largest variable importances: ",
                                  paste(paste0(imp_to_shortnames(imp_sorted), " ", imp_time, "h"),
-                                       round(imp_sorted, 2), sep = ": ", collapse = ", ")))
+                                       formatC(imp_sorted, format = "f", digits = 3), sep = ": ", collapse = ", ")))
 
 # partial dependence plots for the 2 most important proteins
 load("results/anchor_opt/partial_dependence.RData")
