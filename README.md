@@ -92,6 +92,8 @@ The **Anchor Forest** analysis depends only on the preprocessing and can run alo
 
 > *Note: The grid `gamma_seq` in `anchorG_CV.R` is on the square-root scale. The scripts square it, so the grid value 4 is γ = 16 in the paper. `anchorG_vis.R` keeps only γ ≥ 1, and the trees are not pruned.*
 
+> *Note: The Anchor Forest results of the paper were computed with SDModels 2.1.0. Other versions can give different forests and a different protein selection. Version 2.0.2 lacks the fixes for anchor fits, and version 2.1.1 enforces `min_sample` differently. Install version 2.1.0 from CRAN with `remotes::install_version("SDModels", version = "2.1.0")`.*
+
 All random steps are seeded. The imputation of missing values is deterministic, and each protein in `fit.slurm` uses its own seed, so the results do not depend on scheduling or the number of cores.
 
 ### 2. Figures & Reported Numbers
