@@ -72,24 +72,34 @@ print(worst_env)
 
 A_Results <- c(A_Results, paste0("Most difficult environment: ", worst_env))
 
-# optimal gamma for most difficult environment
-gamma_opt <- dfPerf[which.min(dfPerf[, worst_env]), "gamma"]
+# worst case over the environments for each gamma
+# each environment is smoothed over gamma with the loess that geom_smooth draws in the figure
+dfPerf <- dfPerf[order(dfPerf$gamma), ]
+env_names <- rownames(mse)
+smoothPerf <- sapply(env_names, function(e)
+  predict(loess(y ~ g, data = data.frame(y = dfPerf[, e], g = dfPerf$gamma), span = 0.75)))
+worst_raw    <- apply(as.matrix(dfPerf[, env_names]), 1, max)
+worst_smooth <- apply(smoothPerf, 1, max)
+print(round(cbind(gamma = dfPerf$gamma, worst_raw, worst_smooth), 3))
+
+# optimal gamma, the grid value with the smallest smoothed worst-case OOE MSE
+gamma_opt <- dfPerf$gamma[which.min(worst_smooth)]
 gamma_opt
 
-A_Results <- c(A_Results, paste0("Optimal gamma for most difficult environment: ", 
-                                  round(gamma_opt, 6)))
+A_Results <- c(A_Results, paste0("Optimal gamma for the smoothed worst case over environments: ",
+                                 round(gamma_opt, 6)))
 
 # anchorG_opt.R reads gamma_opt from here
 dir.create("results/anchor_opt", showWarnings = FALSE, recursive = TRUE)
 save(gamma_opt, worst_env, file = "results/anchor_opt/gamma_opt.RData")
 
-# relative improvement over random forest (gamma = 1)
-# relative improvement over random forest (gamma = 1) in the most difficult environment
-perfRF  <- dfPerf[dfPerf$gamma == 1, worst_env]
-perfARF <- min(dfPerf[, worst_env])
+# relative improvement of the worst-case OOE MSE over random forest (gamma = 1)
+perfRF  <- worst_raw[dfPerf$gamma == 1]
+perfARF <- worst_raw[dfPerf$gamma == gamma_opt]
 (perfRF - perfARF) / perfRF
-A_Results <- c(A_Results, paste0("Relative improvement over random forest (gamma = 1): ", 
-                                  round((perfRF - perfARF) / perfRF, 6)))
+A_Results <- c(A_Results, paste0("Relative improvement of the worst case over random forest (gamma = 1): ",
+                                 round((perfRF - perfARF) / perfRF, 6), ", smoothed: ",
+                                 round(1 - min(worst_smooth) / worst_smooth[dfPerf$gamma == 1], 6)))
 
 
 ggAnchor <- ggplot(dfPerf_g, aes(x = gamma, y = mse, group = environment)) + 
@@ -120,9 +130,10 @@ A_Results <- c(A_Results, paste0("Relative improvement of the standard Random Fo
                                  paste(env_names, round(gain_rf, 3), sep = ": ", collapse = ", ")))
 A_Results <- c(A_Results, paste0("Range of this improvement: ", round(min(gain_rf), 3), " to ", round(max(gain_rf), 3)))
 
-# spread of the out-of-environment MSE over gamma >= 1 in the most difficult environment
-A_Results <- c(A_Results, paste0("OOE MSE of the most difficult environment over gamma >= 1: ",
-                                 round(min(dfPerf[, worst_env]), 3), " to ", round(max(dfPerf[, worst_env]), 3)))
+# spread of the worst-case OOE MSE over gamma >= 1
+A_Results <- c(A_Results, paste0("Worst-case OOE MSE over gamma >= 1: ",
+                                 round(min(worst_raw), 3), " to ", round(max(worst_raw), 3), ", smoothed: ",
+                                 round(min(worst_smooth), 3), " to ", round(max(worst_smooth), 3)))
 
 # first pass after anchorG_CV.R ends here, second pass after anchorG_opt_res.R continues
 if(!file.exists("results/anchor_opt/var_importance.RData")){
