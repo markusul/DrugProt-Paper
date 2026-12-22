@@ -65,7 +65,7 @@ P_Results <- c(P_Results, paste0("Number of parameters in equation 2 and 3: ", n
 # proteins of interest
 load("results/anchor_opt/proteinSelection.RData")
 P_selection <- which(prot_names_short %in% most_imp)
-stopifnot(all(unique(path_s) %in% prot_names_short))
+stopifnot(all(unique(most_imp) %in% prot_names_short))
 nSelection <- length(P_selection)
 P_Results <- c(P_Results, paste0("Number of selected proteins by AnchorForest: ", nSelection))
 
@@ -149,8 +149,38 @@ P_Results <- c(P_Results, paste0("Significant single drugs on selected proteins:
 
 # significant drug combinations on selected proteins
 sum(pvec[drugComb] < alpha)
-P_Results <- c(P_Results, paste0("Number of significant drug combinations on selected proteins: ", 
+P_Results <- c(P_Results, paste0("Number of significant drug combinations on selected proteins: ",
                                   sum(pvec[drugComb] < alpha)))
+
+# corrected p-values of the significant single drugs and drug combinations on selected proteins, in increasing order
+fmt_p <- function(p) paste(gsub(":", " + ", names(p)), signif(p, 2), sep = " = ", collapse = ", ")
+P_Results <- c(P_Results, paste0("Corrected p-values of the significant single drugs on selected proteins: ",
+                                 fmt_p(sort(pvec[!drugComb][pvec[!drugComb] < alpha]))))
+P_Results <- c(P_Results, paste0("Corrected p-values of the significant drug combinations on selected proteins: ",
+                                 fmt_p(sort(pvec[drugComb][pvec[drugComb] < alpha]))))
+
+# single drugs without a significant effect on selected proteins
+P_Results <- c(P_Results, paste0("Single drugs without a significant effect on selected proteins: ",
+                                 paste(names(pvec)[!drugComb & pvec >= alpha], collapse = ", ")))
+
+# which selected proteins carry the significant drug effects
+# number of significant single drugs and drug combinations per selected protein and time point
+sig_sel <- selPvecs < alpha
+cnt_sel <- function(rows) t(apply(sig_sel[rows, , , drop = FALSE], c(2, 3), sum))
+tab_sel <- cbind(cnt_sel(!drugComb), cnt_sel(drugComb))
+colnames(tab_sel) <- c(paste0("single_", c(6, 24, 48), "h"), paste0("pair_", c(6, 24, 48), "h"))
+
+# the same query with one protein left out, with the Holm correction over the remaining proteins
+loo_sel <- t(sapply(seq_along(P_selection), function(j) {
+  p <- allPvecs[, , P_selection[-j], drop = FALSE]
+  pm <- apply(array(p.adjust(p, method = "holm"), dim = dim(p)), 1, min)
+  c(single_without = sum(pm[!drugComb] < alpha), pair_without = sum(pm[drugComb] < alpha))
+}))
+
+# single_6h_proteome is the number of significant single drugs at 6h with the correction over the whole proteome
+write.csv(data.frame(protein = unname(prot_names_short[P_selection]), tab_sel, loo_sel,
+                     single_6h_proteome = unname(nSigPerProt[P_selection])),
+          "results/P_selectedDrugEffects.csv", row.names = FALSE)
 
 ##### P-value network analysis #####
 P_Results <- c(P_Results, "", "P-Value network analysis", "-----------------------------------")
@@ -198,6 +228,15 @@ Pval_sel[[2]][, "pvalue"] <- Tpval.corr[, 2]
 
 # convert p-values to links
 Links_all <- lapply(Pval_sel, function(links) links[links$pvalue < alpha, ])
+
+# significant edges of the selected proteins with their corrected p-values, in increasing order
+edges_sel <- do.call(rbind, lapply(1:2, function(t){
+  links <- Links_all[[t]]
+  data.frame(from = unname(prot_names_short[links[, 1]]), from_time = rep(c(6, 24)[t], nrow(links)),
+             to = unname(prot_names_short[links[, 2]]), to_time = rep(c(24, 48)[t], nrow(links)),
+             pvalue = signif(links$pvalue, 3))
+}))
+write.csv(edges_sel[order(edges_sel$pvalue), ], "results/P_selectedEdges.csv", row.names = FALSE)
 
 # Prepare Summary Graph
 Links_sum <- do.call(rbind, Links_all)

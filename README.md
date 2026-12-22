@@ -83,14 +83,14 @@ Run the following jobs in order to reproduce the model fits:
 The **Anchor Forest** analysis depends only on the preprocessing and can run alongside steps 2 to 4:
 
 1.  [`anchorG_CV.sh`](slurm/anchorG_CV.sh): Out-of-environment cross-validation over $\gamma$ with [`anchorG_CV.R`](R/anchorForest/anchorG_CV.R), one job per value of $\gamma$. Each job leaves out every one of the eight environments in turn and stores the squared out-of-environment residuals.
-2.  [`anchorG_vis.R`](R/anchorForest/anchorG_vis.R), first pass: Determines the most difficult environment and the optimal $\gamma$, saves both to `results/anchor_opt/gamma_opt.RData`, and stops.
+2.  [`anchorG_vis.R`](R/anchorForest/anchorG_vis.R), first pass: Determines the most difficult environment and the optimal $\gamma$, the grid value with the smallest LOESS-smoothed worst-case error over the environments, saves both to `results/anchor_opt/gamma_opt.RData`, and stops.
 3.  [`anchorG_opt.slurm`](slurm/anchorG_opt.slurm): Refits the Anchor Forest on all data with the optimal $\gamma$, using [`anchorG_opt.R`](R/anchorForest/anchorG_opt.R).
 4.  [`anchorG_opt_res.slurm`](slurm/anchorG_opt_res.slurm): Calculates regularization paths, stability selection, and partial dependencies with [`anchorG_opt_res.R`](R/anchorForest/anchorG_opt_res.R).
 5.  [`anchorG_vis.R`](R/anchorForest/anchorG_vis.R), second pass: **Visualizes** the results, saves findings to `results/A_Results.txt`, and writes the protein selection to `results/anchor_opt/proteinSelection.RData`.
 
 > *Note: `anchorG_vis.R` decides which pass to run by checking for `results/anchor_opt/var_importance.RData`. Start from an empty `results/anchor_opt/` so that a file from an earlier run does not skip the first pass.*
 
-> *Note: The grid `gamma_seq` in `anchorG_CV.R` is on the square-root scale. The scripts square it, so the grid value 3.8 is γ = 14.44 in the paper. `anchorG_vis.R` keeps only γ ≥ 1, and the trees are not pruned.*
+> *Note: The grid `gamma_seq` in `anchorG_CV.R` is on the square-root scale. The scripts square it, so the grid value 4 is γ = 16 in the paper. `anchorG_vis.R` keeps only γ ≥ 1, and the trees are not pruned.*
 
 All random steps are seeded. The imputation of missing values is deterministic, and each protein in `fit.slurm` uses its own seed, so the results do not depend on scheduling or the number of cores.
 
@@ -99,7 +99,7 @@ Once both parts of the pipeline are complete, run these R scripts in order:
 
 1.  [`pValOrganization.R`](R/pvalues/pValOrganization.R): **Organizes** the p-values, for direct and total drug effects.
 2.  [`effecsOrganization.R`](R/pvalues/effecsOrganization.R): Collects the estimated coefficients per drug (direct and total effects) and per protein into `results/Coef/`.
-3.  [`pValVis.R`](R/pvalues/pValVis.R): **Visualizes** the p-values for the protein selection of the Anchor Forest and the validation study, and saves findings to `results/P_Results.txt`.
+3.  [`pValVis.R`](R/pvalues/pValVis.R): **Visualizes** the p-values for the protein selection of the Anchor Forest and the validation study, and saves findings to `results/P_Results.txt`, `results/P_selectedDrugEffects.csv`, and `results/P_selectedEdges.csv`.
 
 ### 3. Database & Export
 These scripts turn the model output in `results/` into the artifacts published in the [Drug-Prot data deposit](https://doi.org/10.5281/zenodo.21508012): the Parquet store that backs the [Shiny application](https://github.com/markusul/DrugProt), and the human-readable CSV export. Run them after step 2.
@@ -122,7 +122,7 @@ The numbers reported in the paper are written to three text files.
 
 | File | Written by | Used in |
 | :--- | :--- | :--- |
-| `results/P_Results.txt` | [`pValVis.R`](R/pvalues/pValVis.R) | Results, statistical evidence in the full dataset and the use case |
+| `results/P_Results.txt`<br>`results/P_selectedDrugEffects.csv`<br>`results/P_selectedEdges.csv` | [`pValVis.R`](R/pvalues/pValVis.R) | Results, statistical evidence in the full dataset and the use case, and S1 Appendix, Section B |
 | `results/A_Results.txt` | [`anchorG_vis.R`](R/anchorForest/anchorG_vis.R) | Section 4.1, Anchor Forest |
 | `results/C_Results.txt`<br>`results/C_table.csv` | [`appendixC.R`](R/postprocessing/appendixC.R) | S1 Appendix, Section C |
 
@@ -183,7 +183,7 @@ The scripts that build a design matrix source the helper [`R/pvalues/drugDesign.
 | [`R/pvalues/pValOrganization.R`](R/pvalues/pValOrganization.R) | `data/order.RData`<br>`results/DrugEffects/...`<br>`results/ProteinEffects/...` | `results/DrugEffects.RData`<br>`results/DrugEffects_total.RData`<br>`results/proteinNetworkPval.RData`<br>`results/proteinNetworkPval_pvalue.RData` |
 | [`R/pvalues/effecsOrganization.R`](R/pvalues/effecsOrganization.R) | `data/order.RData`<br>`data/laggedData.RData`<br>`data/drugLookup.RData`<br>`results/DrugEffects/...`<br>`results/ProteinEffects/...` | `results/Coef/drugs/treatNames.RData`<br>`results/Coef/drugs/{drug}.RData`<br>`results/Coef/drugs_total/{drug}.RData`<br>`results/Coef/proteins/{protein}_{hours}.RData` |
 | [`R/pvalues/computeEta.R`](R/pvalues/computeEta.R) | `data/laggedData.RData`<br>`results/DrugEffects.RData`<br>`Z/*.RData` | `results/eta.RData` |
-| [`R/pvalues/pValVis.R`](R/pvalues/pValVis.R) | `data/drugLookup.RData`<br>`data/order.RData`<br>`Z/6.RData`, `Z/24.RData`, `Z/48.RData`<br>`results/DrugEffects.RData`<br>`results/DrugEffects_total.RData`<br>`results/proteinNetworkPval.RData`<br>`results/Coef/drugs/{drug}.RData`<br>`results/PvalAnalysis.RData`<br>`results/anchor_opt/proteinSelection.RData` | **All P-value Plots**<br>`results/P_Results.txt` |
+| [`R/pvalues/pValVis.R`](R/pvalues/pValVis.R) | `data/drugLookup.RData`<br>`data/order.RData`<br>`Z/6.RData`, `Z/24.RData`, `Z/48.RData`<br>`results/DrugEffects.RData`<br>`results/DrugEffects_total.RData`<br>`results/proteinNetworkPval.RData`<br>`results/Coef/drugs/{drug}.RData`<br>`results/PvalAnalysis.RData`<br>`results/anchor_opt/proteinSelection.RData` | **All P-value Plots**<br>`results/P_Results.txt`<br>`results/P_selectedDrugEffects.csv`<br>`results/P_selectedEdges.csv` |
 
 ### 3. Anchor Forest Analysis
 
